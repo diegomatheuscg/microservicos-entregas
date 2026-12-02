@@ -1,12 +1,15 @@
 require("dotenv").config();
 
+const crypto = require("crypto");
 const express = require("express");
+const axios = require("axios");
 const mongoose = require("mongoose");
 const connectDB = require("./db");
 
 const app = express();
 
 const PORT = process.env.PORT || 3003;
+const PEDIDOS_URL = process.env.PEDIDOS_URL || "http://localhost:3002";
 
 const STATUS_VALIDOS = [
     "PREPARANDO",
@@ -41,6 +44,51 @@ const entregaSchema = new mongoose.Schema({
 });
 
 const Entrega = mongoose.model("Entrega", entregaSchema);
+
+function gerarCodigoRastreio() {
+    return `ENT-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
+}
+
+app.post("/entregas", async (req, res) => {
+    const { pedido_id, endereco } = req.body;
+
+    if (!pedido_id || !endereco) {
+        return res.status(400).json({
+            erro: "pedido_id e endereco são obrigatórios"
+        });
+    }
+
+    try {
+        await axios.get(`${PEDIDOS_URL}/pedidos/${pedido_id}`, {
+            timeout: 3000
+        });
+
+        const entrega = await Entrega.create({
+            pedido_id,
+            endereco,
+            status: "PREPARANDO",
+            codigo_rastreio: gerarCodigoRastreio()
+        });
+
+        res.status(201).json(entrega);
+    } catch (erro) {
+        if (erro.response?.status === 404) {
+            return res.status(400).json({
+                erro: "Pedido não encontrado"
+            });
+        }
+
+        if (erro.code === "ECONNREFUSED" || erro.code === "ECONNABORTED") {
+            return res.status(503).json({
+                erro: "Serviço de Pedidos indisponível"
+            });
+        }
+
+        return res.status(500).json({
+            erro: "Erro ao criar entrega"
+        });
+    }
+});
 
 app.get("/entregas", async (req, res) => {
     try {
